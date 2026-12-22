@@ -1,6 +1,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "esp_err.h"
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -8,6 +9,7 @@
 #include "freertos/task.h"
 
 #include "asic.h"
+#include "fan_control.h"
 #include "global_state.h"
 #include "nvs_config.h"
 #include "power.h"
@@ -16,6 +18,9 @@
 #include "vcore.h"
 
 #define POLL_RATE_MS 2000
+#define FAN_LIMIT_HOLD_MS 60000ULL
+#define FAN_LIMIT_MAX_SAMPLE_GAP_MS 4000ULL
+#define FAN_LIMIT_ERROR_C 1.0f
 #define THROTTLE_TEMP 79.0f
 #define THROTTLE_VR_TEMP 105.0f
 #define HARD_STOP_TEMP 85.0f
@@ -125,28 +130,123 @@ uint16_t POWER_MANAGEMENT_get_startup_voltage_mv(uint8_t asic_count, uint16_t re
     return requested_core_voltage_mv;
 }
 
-// Set the fan speed between 20% min and 100% max based on chip temperature as input.
-// The fan speed increases from 20% to 100% proportionally to the temperature increase from 50 and THROTTLE_TEMP
-static double automatic_fan_speed(float chip_temp, GlobalState *GLOBAL_STATE)
+// Preserve the default fan curve for configurations without a setpoint.
+static float automatic_fan_speed(float chip_temp)
 {
-    double result = 0.0;
-    double min_temp = 40.0;
-    double min_fan_speed = 38.0;
+    const float min_temp = 40.0f;
+    const float min_fan_speed = 38.0f;
 
     if (chip_temp < min_temp) {
-        result = min_fan_speed;
-    } else if (chip_temp >= THROTTLE_TEMP) {
-        result = 100.0;
-    } else {
-        double temp_range = THROTTLE_TEMP - min_temp;
-        double fan_range = 100.0 - min_fan_speed;
-        result = ((chip_temp - min_temp) / temp_range) * fan_range + min_fan_speed;
+        return min_fan_speed;
+    }
+    if (chip_temp >= THROTTLE_TEMP) {
+        return FAN_CONTROL_MAX_PWM;
+    }
+    return min_fan_speed + (chip_temp - min_temp) / (THROTTLE_TEMP - min_temp) *
+           (FAN_CONTROL_MAX_PWM - min_fan_speed);
+}
+
+typedef struct {
+    FanControl controller;
+    float applied_pwm;
+    uint64_t last_target_update_ms;
+    uint64_t limit_since_ms;
+    uint16_t target_temp;
+    FanTargetStatus pending_limit;
+    bool controller_initialized;
+    bool write_failed;
+} FanManagementState;
+
+static FanTargetStatus update_fan_limit(FanManagementState *fan, uint64_t now_ms)
+{
+    const float error = fan->controller.filtered_temp - (float)fan->target_temp;
+    FanTargetStatus limit = FAN_TARGET_INACTIVE;
+    if (fan->applied_pwm == FAN_CONTROL_MAX_PWM && error > FAN_LIMIT_ERROR_C) {
+        limit = FAN_TARGET_COOLING_LIMITED;
+    } else if (fan->applied_pwm == FAN_CONTROL_MIN_PWM && error < -FAN_LIMIT_ERROR_C) {
+        limit = FAN_TARGET_MINIMUM_FAN;
     }
 
-    GLOBAL_STATE->POWER_MANAGEMENT_MODULE.fan_perc = (uint16_t)result;
-    Thermal_set_fan_percent(GLOBAL_STATE->device_model, (float)(result / 100.0));
+    if (limit != fan->pending_limit) {
+        fan->pending_limit = limit;
+        fan->limit_since_ms = now_ms;
+    }
+    if (limit != FAN_TARGET_INACTIVE && now_ms - fan->limit_since_ms >= FAN_LIMIT_HOLD_MS) {
+        return limit;
+    }
+    return FAN_TARGET_REGULATING;
+}
 
-    return result;
+static void update_fan(GlobalState *state, FanManagementState *fan, float chip_temp,
+                       bool protection_active, uint64_t now_ms)
+{
+    const bool automatic = !protection_active && nvs_config_get_u16(NVS_CONFIG_AUTO_FAN_SPEED, 1) == 1;
+    // The default curve already commands full duty at the ASIC throttle boundary.
+    const bool full_fan = protection_active || (automatic && chip_temp >= THROTTLE_TEMP);
+    const uint16_t target = automatic && !full_fan ? nvs_config_get_fan_target_temp() : 0;
+    const bool target_changed = fan->target_temp != target;
+    const uint64_t elapsed_ms = now_ms - fan->last_target_update_ms;
+
+    if (target != 0 && !target_changed && elapsed_ms < POLL_RATE_MS) {
+        return;
+    }
+    if (target_changed) {
+        fan->target_temp = target;
+        fan->controller_initialized = false;
+        fan->pending_limit = FAN_TARGET_INACTIVE;
+    }
+
+    float pwm;
+    FanControl candidate = fan->controller;
+    FanTargetStatus status = FAN_TARGET_INACTIVE;
+    if (full_fan) {
+        pwm = FAN_CONTROL_MAX_PWM;
+        status = protection_active ? FAN_TARGET_PROTECTION : FAN_TARGET_INACTIVE;
+    } else if (target != 0) {
+        fan->last_target_update_ms = now_ms;
+        if (elapsed_ms > FAN_LIMIT_MAX_SAMPLE_GAP_MS) {
+            fan->pending_limit = FAN_TARGET_INACTIVE;
+        }
+        if (fan->controller_initialized) {
+            pwm = FAN_CONTROL_step(&candidate, chip_temp, (float)target, (float)elapsed_ms / 1000.0f);
+        } else {
+            const float seed_pwm = fan->applied_pwm > 0.0f ? fan->applied_pwm : automatic_fan_speed(chip_temp);
+            FAN_CONTROL_reset(&candidate, chip_temp, (float)target, seed_pwm);
+            pwm = candidate.pwm;
+        }
+    } else if (automatic) {
+        pwm = automatic_fan_speed(chip_temp);
+    } else {
+        pwm = (float)nvs_config_get_u16_clamped(NVS_CONFIG_FAN_SPEED,
+                                              NVS_CONFIG_FAN_SPEED_MAX_PERCENT,
+                                              NVS_CONFIG_FAN_SPEED_MIN_PERCENT,
+                                              NVS_CONFIG_FAN_SPEED_MAX_PERCENT);
+    }
+
+    const esp_err_t error = Thermal_set_fan_percent(state->device_model, pwm / 100.0f);
+    if (error == ESP_OK) {
+        fan->applied_pwm = pwm;
+        if (target != 0) {
+            fan->controller = candidate;
+            fan->controller_initialized = true;
+            status = update_fan_limit(fan, now_ms);
+        }
+    } else {
+        if (!fan->write_failed) {
+            ESP_LOGW(TAG, "Failed to set fan PWM to %.1f%%: %s", pwm, esp_err_to_name(error));
+        }
+        fan->pending_limit = FAN_TARGET_INACTIVE;
+        if (target != 0) {
+            status = FAN_TARGET_WRITE_ERROR;
+        }
+    }
+    fan->write_failed = error != ESP_OK;
+
+    SYSTEM_stats_lock();
+    state->POWER_MANAGEMENT_MODULE.fan_perc = (uint16_t)fan->applied_pwm;
+    state->POWER_MANAGEMENT_MODULE.active_fan_target_temp = target;
+    state->POWER_MANAGEMENT_MODULE.fan_target_status = status;
+    SYSTEM_stats_unlock();
 }
 
 void POWER_MANAGEMENT_task(void *pvParameters)
@@ -172,15 +272,14 @@ void POWER_MANAGEMENT_task(void *pvParameters)
     uint64_t recovery_since_ms = 0;
     uint64_t temperature_fault_since_ms = 0;
     bool thermal_shutdown_latched = false;
+    FanManagementState fan = {0};
+    const bool has_secondary_fan = Thermal_has_secondary_fan(GLOBAL_STATE->device_model);
+    uint64_t last_secondary_fan_poll_ms = 0;
     bool startup_release_active = false;
     uint16_t startup_release_voltage = 0;
     float protect_entry_chip_temp = 0.0f;
     float protect_entry_vr_temp = 0.0f;
-    uint16_t startup_requested_voltage =
-        nvs_config_get_u16_clamped(NVS_CONFIG_ASIC_VOLTAGE,
-                                   CONFIG_ASIC_VOLTAGE,
-                                   NVS_CONFIG_ASIC_VOLTAGE_MIN_MV,
-                                   NVS_CONFIG_ASIC_VOLTAGE_MAX_MV);
+    uint16_t startup_requested_voltage = VCORE_get_configured_voltage_mv(GLOBAL_STATE);
     bool startup_warmup_active =
         POWER_MANAGEMENT_should_apply_startup_warmup(asic_count, startup_requested_voltage);
     uint64_t startup_warmup_started_ms = monotonic_time_ms();
@@ -199,7 +298,7 @@ void POWER_MANAGEMENT_task(void *pvParameters)
         float measured_power = Power_get_power(GLOBAL_STATE);
         float measured_current = Power_get_current(GLOBAL_STATE);
         float measured_core_voltage = (float)VCORE_get_voltage_mv(GLOBAL_STATE);
-        uint16_t measured_fan_rpm = Thermal_get_fan_speed(GLOBAL_STATE->device_model);
+        uint16_t measured_fan_rpm = Thermal_get_fan_speed(GLOBAL_STATE->device_model, 0);
         float chip_temp = Thermal_get_chip_temp(GLOBAL_STATE);
         float vr_temp = Power_get_vreg_temp(GLOBAL_STATE);
         bool temperature_fault = !isfinite(chip_temp) || !isfinite(vr_temp);
@@ -317,39 +416,13 @@ void POWER_MANAGEMENT_task(void *pvParameters)
             }
         }
 
+        const bool protection_active = power_management->thermal_protect_active || thermal_shutdown_latched;
         SYSTEM_stats_lock();
-        sys_module->overheat_mode =
-            (power_management->thermal_protect_active || thermal_shutdown_latched) ? 1 : 0;
+        sys_module->overheat_mode = protection_active;
         SYSTEM_stats_unlock();
+        update_fan(GLOBAL_STATE, &fan, chip_temp, protection_active, now_ms);
 
-        if (sys_module->overheat_mode) {
-            Thermal_set_fan_percent(GLOBAL_STATE->device_model, 1.0f);
-            SYSTEM_stats_lock();
-            power_management->fan_perc = 100;
-            SYSTEM_stats_unlock();
-        } else if (nvs_config_get_u16(NVS_CONFIG_AUTO_FAN_SPEED, 1) == 1) {
-            uint16_t fan_percent =
-                (uint16_t)automatic_fan_speed(power_management->chip_temp_avg, GLOBAL_STATE);
-            SYSTEM_stats_lock();
-            power_management->fan_perc = fan_percent;
-            SYSTEM_stats_unlock();
-        } else {
-            float fan_speed =
-                (float)nvs_config_get_u16_clamped(NVS_CONFIG_FAN_SPEED,
-                                                  100,
-                                                  NVS_CONFIG_FAN_SPEED_MIN_PERCENT,
-                                                  NVS_CONFIG_FAN_SPEED_MAX_PERCENT);
-            Thermal_set_fan_percent(GLOBAL_STATE->device_model, fan_speed / 100.0f);
-            SYSTEM_stats_lock();
-            power_management->fan_perc = (uint16_t)fan_speed;
-            SYSTEM_stats_unlock();
-        }
-
-        uint16_t user_core_voltage =
-            nvs_config_get_u16_clamped(NVS_CONFIG_ASIC_VOLTAGE,
-                                       CONFIG_ASIC_VOLTAGE,
-                                       NVS_CONFIG_ASIC_VOLTAGE_MIN_MV,
-                                       NVS_CONFIG_ASIC_VOLTAGE_MAX_MV);
+        uint16_t user_core_voltage = VCORE_get_configured_voltage_mv(GLOBAL_STATE);
         uint16_t user_asic_frequency =
             nvs_config_get_u16_clamped(NVS_CONFIG_ASIC_FREQ,
                                        CONFIG_ASIC_FREQUENCY,
@@ -465,6 +538,14 @@ void POWER_MANAGEMENT_task(void *pvParameters)
 
         if (!thermal_shutdown_latched) {
             VCORE_check_fault(GLOBAL_STATE);
+        }
+        if (has_secondary_fan &&
+                (last_secondary_fan_poll_ms == 0 || now_ms - last_secondary_fan_poll_ms >= POLL_RATE_MS)) {
+            const uint16_t fan_rpm = Thermal_get_fan_speed(GLOBAL_STATE->device_model, 1);
+            last_secondary_fan_poll_ms = now_ms;
+            SYSTEM_stats_lock();
+            power_management->fan_rpm_secondary = fan_rpm;
+            SYSTEM_stats_unlock();
         }
         SYSTEM_publish_power_snapshot(GLOBAL_STATE);
         vTaskDelay(pdMS_TO_TICKS(ramp_active ? FREQUENCY_RAMP_INTERVAL_MS : POLL_RATE_MS));

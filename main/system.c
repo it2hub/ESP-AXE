@@ -83,6 +83,9 @@ void SYSTEM_publish_power_snapshot(GlobalState *state)
     state->power_snapshot.actual_frequency = state->POWER_MANAGEMENT_MODULE.actual_frequency;
     state->power_snapshot.fan_perc = state->POWER_MANAGEMENT_MODULE.fan_perc;
     state->power_snapshot.fan_rpm = state->POWER_MANAGEMENT_MODULE.fan_rpm;
+    state->power_snapshot.fan_rpm_secondary = state->POWER_MANAGEMENT_MODULE.fan_rpm_secondary;
+    state->power_snapshot.active_fan_target_temp = state->POWER_MANAGEMENT_MODULE.active_fan_target_temp;
+    state->power_snapshot.fan_target_status = state->POWER_MANAGEMENT_MODULE.fan_target_status;
     state->overheat_snapshot = state->SYSTEM_MODULE.overheat_mode;
     state->power_fault_snapshot = state->SYSTEM_MODULE.power_fault;
     SYSTEM_stats_unlock();
@@ -271,11 +274,7 @@ static esp_err_t peripheral_startup_failed(GlobalState *state, esp_err_t err, co
 
 esp_err_t SYSTEM_init_peripherals(GlobalState *GLOBAL_STATE)
 {
-    uint16_t requested_core_voltage =
-        nvs_config_get_u16_clamped(NVS_CONFIG_ASIC_VOLTAGE,
-                                   CONFIG_ASIC_VOLTAGE,
-                                   NVS_CONFIG_ASIC_VOLTAGE_MIN_MV,
-                                   NVS_CONFIG_ASIC_VOLTAGE_MAX_MV);
+    uint16_t requested_core_voltage = VCORE_get_configured_voltage_mv(GLOBAL_STATE);
     uint16_t startup_core_voltage = POWER_MANAGEMENT_get_startup_voltage_mv(
         ASIC_get_asic_count(GLOBAL_STATE),
         requested_core_voltage);

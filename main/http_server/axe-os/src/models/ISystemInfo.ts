@@ -5,6 +5,8 @@ interface ISharesRejectedStat {
     count: number;
 }
 
+type FanTargetStatus = 'inactive' | 'regulating' | 'cooling_limited' | 'minimum_fan' | 'protection' | 'fan_write_error';
+
 export interface ISystemInfo {
 
     flipscreen: number;
@@ -69,6 +71,10 @@ export interface ISystemInfo {
     autofanspeed: number,
     fanspeed: number,
     fanrpm: number,
+    fanrpm2?: number,
+    manualFanSpeed?: number,
+    fanTargetTemp?: number,
+    fanTargetStatus?: FanTargetStatus,
     coreVoltageActual: number,
 
     boardtemp1?: number,

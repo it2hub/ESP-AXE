@@ -72,21 +72,29 @@
             </div>
         </div>
 
-        <div *ngIf="form.controls['autofanspeed'].value != true">
-            <div class="col-12" *ngIf="form.controls['autofanspeed'].value != true">
-                <label>Fan Speed {{form.controls['fanspeed'].value}}%
-                    <b *ngIf="form.controls['fanspeed'].value < 33" style="color:red">Danger: Could Cause
-                        Overheating</b> <b *ngIf="form.controls['fanspeed'].value == 100" style="color:	#F2A900">S19
-                        Simulator</b></label>
+        <div class="field col-12" *ngIf="form.controls['fanTargetTemp'].enabled">
+            <label for="fanTargetTemp">Target ASIC Temperature (&deg;C)</label>
+            <input pInputText id="fanTargetTemp" formControlName="fanTargetTemp" type="text" inputmode="numeric"
+                aria-describedby="fanTargetTempHelp" [attr.aria-invalid]="form.controls['fanTargetTemp'].invalid" />
+            <small id="fanTargetTempHelp" class="block mt-1" [class.p-error]="form.controls['fanTargetTemp'].invalid">
+                Enter a whole number from {{minFanTargetTemp}} to {{maxFanTargetTemp}}. Leave empty to use the default fan curve.
+                The temperature comes from ASIC diodes, board sensors, or the fan controller, depending on the model.
+            </small>
+        </div>
 
-                <p-slider formControlName="fanspeed"></p-slider>
-            </div>
+        <div class="col-12" *ngIf="form.controls['fanspeed'].enabled">
+            <label>Fan PWM {{form.controls['fanspeed'].value}}%
+                <b *ngIf="form.controls['fanspeed'].value < 33" style="color:red">Low PWM can stall the fan or cause
+                    overheating.</b> <b *ngIf="form.controls['fanspeed'].value == 100" style="color:	#F2A900">S19
+                    Simulator</b></label>
+
+            <p-slider formControlName="fanspeed" [min]="minFanSpeed" [max]="100" ariaLabel="Fan PWM"></p-slider>
         </div>
 
         <div class="mt-2">
             <button pButton [disabled]="!form.dirty || form.invalid" (click)="updateSystem()"
                 class="btn btn-primary mr-2">Save</button>
-            <b style="line-height: 34px;">You must restart this device after saving for changes to take effect.</b>
+            <b style="line-height: 34px;">Fan mode, target temperature, and manual PWM apply after saving. Other settings may require a restart.</b>
         </div>
 
         <div class="mt-2">

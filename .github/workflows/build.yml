@@ -31,6 +31,12 @@ jobs:
       - name: Run SOCKS5 direct, proxy, and fallback regression tests
         run: python3 -B test/host/run_socks5_socket_tests.py
 
+      - name: Run fan temperature controller tests
+        run: python3 -B test/host/run_fan_control_tests.py
+
+      - name: Run board thermal and fan driver tests
+        run: python3 -B test/host/run_thermal_dispatch_tests.py
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:

@@ -50,7 +50,9 @@ typedef struct {
 
 typedef struct {
     float voltage, power, current, core_voltage, chip_temp_avg, vr_temp, actual_frequency;
-    uint16_t fan_perc, fan_rpm;
+    uint16_t fan_perc, fan_rpm, fan_rpm_secondary;
+    uint16_t active_fan_target_temp;
+    FanTargetStatus fan_target_status;
 } PowerRuntimeSnapshot;
 
 typedef struct

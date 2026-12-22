@@ -17,6 +17,14 @@ servers:
 
 components:
   schemas:
+    FanTargetTemp:
+      description: Target ASIC temperature in Celsius. Use 0 to select the default fan curve.
+      type: integer
+      oneOf:
+        - const: 0
+        - minimum: 30
+          maximum: 70
+
     WifiNetwork:
       type: object
       required:
@@ -170,10 +178,25 @@ components:
           description: Fallback stratum username
         fanrpm:
           type: number
-          description: Current fan speed in RPM
+          description: Primary fan tachometer reading in RPM, or 0 when no rotation is measured.
+        fanrpm2:
+          type: integer
+          minimum: 0
+          description: Secondary fan tachometer reading in RPM on HEX and SupraHex, or 0 when no rotation is measured.
         fanspeed:
           type: number
-          description: Current fan speed percentage
+          description: Most recent successfully written fan PWM percentage, or 0 until the first successful write
+        manualFanSpeed:
+          type: integer
+          description: Stored manual fan PWM percentage
+          minimum: 10
+          maximum: 100
+        fanTargetTemp:
+          $ref: '#/components/schemas/FanTargetTemp'
+        fanTargetStatus:
+          type: string
+          enum: [inactive, regulating, cooling_limited, minimum_fan, protection, fan_write_error]
+          description: Current target-temperature control status
         flipscreen:
           type: number
           description: Screen flip setting (0=normal, 1=flipped)
@@ -397,11 +420,14 @@ components:
             - 1
         fanspeed:
           type: integer
-          description: Manual fan speed percentage when autofanspeed is disabled
-          minimum: 0
+          description: Manual fan PWM percentage when autofanspeed is disabled
+          minimum: 10
           maximum: 100
           examples:
             - 80
+        fanTargetTemp:
+          $ref: '#/components/schemas/FanTargetTemp'
+          description: Target ASIC temperature in Celsius. Use 0 to select the default fan curve or omit to keep the stored value.
       additionalProperties: true
 
   responses:

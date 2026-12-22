@@ -41,6 +41,7 @@
 
 //Test Power Consumption
 #define POWER_CONSUMPTION_TARGET_SUB_402 12     //watts
+#define POWER_CONSUMPTION_TARGET_ULTRA_207 7    // 12W board estimate minus the 5W power offset
 #define POWER_CONSUMPTION_TARGET_402 5          //watts
 #define POWER_CONSUMPTION_TARGET_GAMMA 11       //watts
 #define POWER_CONSUMPTION_MARGIN 3              //+/- watts
@@ -196,11 +197,7 @@ esp_err_t test_screen(GlobalState * GLOBAL_STATE) {
 esp_err_t init_voltage_regulator(GlobalState * GLOBAL_STATE) {
     ESP_RETURN_ON_ERROR(VCORE_init(GLOBAL_STATE), TAG, "VCORE init failed!");
 
-    ESP_RETURN_ON_ERROR(VCORE_set_voltage(nvs_config_get_u16_clamped(NVS_CONFIG_ASIC_VOLTAGE,
-                                                                     CONFIG_ASIC_VOLTAGE,
-                                                                     NVS_CONFIG_ASIC_VOLTAGE_MIN_MV,
-                                                                     NVS_CONFIG_ASIC_VOLTAGE_MAX_MV) / 1000.0,
-                                         GLOBAL_STATE),
+    ESP_RETURN_ON_ERROR(VCORE_set_voltage(VCORE_get_configured_voltage_mv(GLOBAL_STATE) / 1000.0f, GLOBAL_STATE),
                         TAG,
                         "VCORE set voltage failed!");
     
@@ -223,9 +220,10 @@ esp_err_t test_voltage_regulator(GlobalState * GLOBAL_STATE) {
     switch (GLOBAL_STATE->device_model) {
         case DEVICE_ULTRA:
         case DEVICE_SUPRA:
-            // turn ASIC on
-            gpio_set_direction(GPIO_ASIC_ENABLE, GPIO_MODE_OUTPUT);
-            gpio_set_level(GPIO_ASIC_ENABLE, 0);
+            if (!Power_uses_tps546(GLOBAL_STATE)) {
+                gpio_set_direction(GPIO_ASIC_ENABLE, GPIO_MODE_OUTPUT);
+                gpio_set_level(GPIO_ASIC_ENABLE, 0);
+            }
             break;
         case DEVICE_GAMMA:
         default:
@@ -242,7 +240,7 @@ esp_err_t test_voltage_regulator(GlobalState * GLOBAL_STATE) {
     switch (GLOBAL_STATE->device_model) {
         case DEVICE_ULTRA:
         case DEVICE_SUPRA:
-            if (GLOBAL_STATE->board_version < 402){
+            if (!Power_uses_tps546(GLOBAL_STATE)) {
                 if (DS4432U_test() != ESP_OK) {
                     ESP_LOGE(TAG, "DS4432 test failed!");
                     display_msg("DS4432U:FAIL", GLOBAL_STATE);
@@ -282,7 +280,7 @@ esp_err_t test_init_peripherals(GlobalState * GLOBAL_STATE) {
     switch (GLOBAL_STATE->device_model) {
         case DEVICE_ULTRA:
         case DEVICE_SUPRA:
-            if (GLOBAL_STATE->board_version < 402) {
+            if (!Power_uses_tps546(GLOBAL_STATE)) {
                 // Initialize the LED controller
                 ESP_RETURN_ON_ERROR(INA260_init(), TAG, "INA260 init failed!");
             }
@@ -542,9 +540,11 @@ void self_test(void * pvParameters)
     switch (GLOBAL_STATE->device_model) {
         case DEVICE_ULTRA:
         case DEVICE_SUPRA:
-            if(GLOBAL_STATE->board_version >= 402 && GLOBAL_STATE->board_version <= 499){
-                if (test_TPS546_power_consumption(POWER_CONSUMPTION_TARGET_402, POWER_CONSUMPTION_MARGIN) != ESP_OK) {
-                    ESP_LOGE(TAG, "TPS546 Power Draw Failed, target %.2f", (float)POWER_CONSUMPTION_TARGET_402);
+            if (Power_uses_tps546(GLOBAL_STATE)) {
+                const int target_watts = GLOBAL_STATE->device_model == DEVICE_ULTRA && GLOBAL_STATE->board_version == 207
+                                         ? POWER_CONSUMPTION_TARGET_ULTRA_207 : POWER_CONSUMPTION_TARGET_402;
+                if (test_TPS546_power_consumption(target_watts, POWER_CONSUMPTION_MARGIN) != ESP_OK) {
+                    ESP_LOGE(TAG, "TPS546 Power Draw Failed, target %dW", target_watts);
                     display_msg("POWER:FAIL", GLOBAL_STATE);
                     tests_done(GLOBAL_STATE, TESTS_FAILED);
                 }

@@ -7,10 +7,22 @@
 #define POWER_MANAGEMENT_STARTUP_WARMUP_VOLTAGE_MV 1250U
 #define POWER_MANAGEMENT_STARTUP_WARMUP_DURATION_MS (60ULL * 1000ULL)
 
+typedef enum {
+    FAN_TARGET_INACTIVE,
+    FAN_TARGET_REGULATING,
+    FAN_TARGET_COOLING_LIMITED,
+    FAN_TARGET_MINIMUM_FAN,
+    FAN_TARGET_PROTECTION,
+    FAN_TARGET_WRITE_ERROR,
+} FanTargetStatus;
+
 typedef struct
 {
     uint16_t fan_perc;
     uint16_t fan_rpm;
+    uint16_t fan_rpm_secondary;
+    uint16_t active_fan_target_temp;
+    FanTargetStatus fan_target_status;
     float chip_temp[6];
     float chip_temp_avg;
     float vr_temp;

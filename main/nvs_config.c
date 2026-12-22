@@ -8,6 +8,9 @@
 
 #define NVS_CONFIG_NAMESPACE "main"
 
+_Static_assert(sizeof(NVS_CONFIG_FAN_TARGET_TEMP) <= NVS_KEY_NAME_MAX_SIZE,
+               "Fan target temperature NVS key exceeds ESP-IDF's limit");
+
 static const char * TAG = "nvs_config";
 static pthread_mutex_t config_write_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -96,6 +99,15 @@ uint16_t nvs_config_get_u16_clamped(const char *key, const uint16_t default_valu
         return max_value;
     }
 
+    return value;
+}
+
+uint16_t nvs_config_get_fan_target_temp(void)
+{
+    uint16_t value = nvs_config_get_u16(NVS_CONFIG_FAN_TARGET_TEMP, 0);
+    if (value < NVS_CONFIG_FAN_TARGET_TEMP_MIN_C || value > NVS_CONFIG_FAN_TARGET_TEMP_MAX_C) {
+        return 0;
+    }
     return value;
 }
 

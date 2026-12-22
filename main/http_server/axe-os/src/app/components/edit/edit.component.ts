@@ -21,6 +21,10 @@ export class EditComponent implements OnInit, OnDestroy {
   public websiteUpdateProgress: number | null = null;
 
   public savedChanges: boolean = false;
+  public supportsFanTarget = false;
+  public minFanSpeed = 20;
+  public readonly minFanTargetTemp = 30;
+  public readonly maxFanTargetTemp = 70;
   public settingsUnlocked: boolean = false;
   public eASICModel = eASICModel;
   public ASICModel!: eASICModel;
@@ -126,6 +130,8 @@ export class EditComponent implements OnInit, OnDestroy {
       )
       .subscribe(info => {
         this.ASICModel = info.ASICModel;
+        this.supportsFanTarget = typeof info.fanTargetTemp === 'number';
+        this.minFanSpeed = this.supportsFanTarget ? 10 : 20;
 
         // Check if overclock is enabled in NVS
         if (info.overclockEnabled === 1) {
@@ -139,7 +145,12 @@ export class EditComponent implements OnInit, OnDestroy {
           frequency: [info.frequency, [Validators.required]],
           autofanspeed: [info.autofanspeed == 1, [Validators.required]],
           invertfanpolarity: [info.invertfanpolarity == 1, [Validators.required]],
-          fanspeed: [info.fanspeed, [Validators.required]],
+          fanspeed: [Math.max(this.minFanSpeed, info.manualFanSpeed ?? info.fanspeed), [Validators.required]],
+          fanTargetTemp: [info.fanTargetTemp ? String(info.fanTargetTemp) : '', [
+            Validators.min(this.minFanTargetTemp),
+            Validators.max(this.maxFanTargetTemp),
+            Validators.pattern(/^\d+$/)
+          ]],
           overheat_mode: [info.overheat_mode, [Validators.required]]
         });
 
@@ -148,9 +159,15 @@ export class EditComponent implements OnInit, OnDestroy {
           takeUntil(this.destroy$)
         ).subscribe(autofanspeed => {
           if (autofanspeed) {
-            this.form.controls['fanspeed'].disable();
+            this.form.controls['fanspeed'].disable({ emitEvent: false });
           } else {
-            this.form.controls['fanspeed'].enable();
+            this.form.controls['fanspeed'].enable({ emitEvent: false });
+          }
+
+          if (autofanspeed && this.supportsFanTarget) {
+            this.form.controls['fanTargetTemp'].enable({ emitEvent: false });
+          } else {
+            this.form.controls['fanTargetTemp'].disable({ emitEvent: false });
           }
         });
       });
@@ -162,11 +179,20 @@ export class EditComponent implements OnInit, OnDestroy {
   }
 
   public updateSystem() {
+    if (this.form.invalid) {
+      return;
+    }
 
-    const form = this.form.getRawValue();
+    const changes = Object.entries(this.form.value).filter(([name, value]) =>
+      this.form.controls[name].dirty && !(name === 'stratumPassword' && value === '*****')
+    );
+    if (changes.length === 0) {
+      return;
+    }
 
-    if (form.stratumPassword === '*****') {
-      delete form.stratumPassword;
+    const form = Object.fromEntries(changes);
+    if ('fanTargetTemp' in form) {
+      form['fanTargetTemp'] = Number(form['fanTargetTemp'] ?? 0);
     }
 
     this.systemService.updateSystem(this.uri, form)
@@ -176,6 +202,12 @@ export class EditComponent implements OnInit, OnDestroy {
           const successMessage = this.uri ? `Saved settings for ${this.uri}` : 'Saved settings';
           this.toastr.success(successMessage, 'Success!');
           this.savedChanges = true;
+          for (const [name, value] of changes) {
+            const control = this.form.controls[name];
+            if (control.value === value) {
+              control.markAsPristine();
+            }
+          }
         },
         error: (err: HttpErrorResponse) => {
           const errorMessage = this.uri ? `Could not save settings for ${this.uri}. ${err.message}` : `Could not save settings. ${err.message}`;
@@ -192,6 +224,7 @@ export class EditComponent implements OnInit, OnDestroy {
 
   disableOverheatMode() {
     this.form.patchValue({ overheat_mode: 0 });
+    this.form.controls['overheat_mode'].markAsDirty();
     this.updateSystem();
   }
 

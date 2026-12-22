@@ -41,6 +41,7 @@
 #define NVS_CONFIG_INVERT_FAN_POLARITY "invertfanpol"
 #define NVS_CONFIG_AUTO_FAN_SPEED "autofanspeed"
 #define NVS_CONFIG_FAN_SPEED "fanspeed"
+#define NVS_CONFIG_FAN_TARGET_TEMP "fantargettemp"
 #define NVS_CONFIG_BEST_DIFF "bestdiff"
 #define NVS_CONFIG_SELF_TEST "selftest"
 #define NVS_CONFIG_OVERHEAT_MODE "overheat_mode"
@@ -56,8 +57,10 @@
 #define NVS_CONFIG_ASIC_VOLTAGE_MAX_MV 1800U
 #define NVS_CONFIG_ASIC_FREQUENCY_MIN_MHZ 50U
 #define NVS_CONFIG_ASIC_FREQUENCY_MAX_MHZ 800U
-#define NVS_CONFIG_FAN_SPEED_MIN_PERCENT 20U
+#define NVS_CONFIG_FAN_SPEED_MIN_PERCENT 10U
 #define NVS_CONFIG_FAN_SPEED_MAX_PERCENT 100U
+#define NVS_CONFIG_FAN_TARGET_TEMP_MIN_C 30U
+#define NVS_CONFIG_FAN_TARGET_TEMP_MAX_C 70U
 
 typedef enum { NVS_VALUE_STRING, NVS_VALUE_U16, NVS_VALUE_U64 } nvs_config_type_t;
 typedef struct {
@@ -72,6 +75,7 @@ esp_err_t nvs_config_set_string(const char * key, const char * value);
 uint16_t nvs_config_get_u16(const char * key, const uint16_t default_value);
 uint16_t nvs_config_get_u16_clamped(const char *key, const uint16_t default_value,
                                     const uint16_t min_value, const uint16_t max_value);
+uint16_t nvs_config_get_fan_target_temp(void);
 esp_err_t nvs_config_set_u16(const char * key, const uint16_t value);
 uint64_t nvs_config_get_u64(const char * key, const uint64_t default_value);
 esp_err_t nvs_config_set_u64(const char * key, const uint64_t value);

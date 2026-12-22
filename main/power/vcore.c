@@ -8,6 +8,8 @@
 #include "DS4432U.h"
 #include "TPS546.h"
 #include "INA260.h"
+#include "nvs_config.h"
+#include "power.h"
 
 #define GPIO_ASIC_ENABLE CONFIG_GPIO_ASIC_ENABLE
 #define GPIO_ASIC_RESET  CONFIG_GPIO_ASIC_RESET
@@ -63,9 +65,17 @@ static TPS546_CONFIG TPS546_CONFIG_HEX = {
 
 static const char *TAG = "vcore.c";
 
+uint16_t VCORE_get_configured_voltage_mv(const GlobalState *state) {
+    const uint16_t default_voltage = state->device_model == DEVICE_ULTRA && state->board_version == 207
+                                     ? 1200U : CONFIG_ASIC_VOLTAGE;
+    return nvs_config_get_u16_clamped(NVS_CONFIG_ASIC_VOLTAGE, default_voltage,
+                                      NVS_CONFIG_ASIC_VOLTAGE_MIN_MV, NVS_CONFIG_ASIC_VOLTAGE_MAX_MV);
+}
+
 esp_err_t VCORE_init(GlobalState * GLOBAL_STATE) {
-    if ((GLOBAL_STATE->device_model == DEVICE_ULTRA || GLOBAL_STATE->device_model == DEVICE_SUPRA) &&
-            (GLOBAL_STATE->board_version < 402 || GLOBAL_STATE->board_version > 499)) {
+    const bool legacy_rail = (GLOBAL_STATE->device_model == DEVICE_ULTRA || GLOBAL_STATE->device_model == DEVICE_SUPRA) &&
+                             !Power_uses_tps546(GLOBAL_STATE);
+    if (legacy_rail) {
         // Hold the legacy rail off if DAC or monitor registration fails.
         // Set the output latch before enabling the output driver.
         ESP_RETURN_ON_ERROR(gpio_set_level(GPIO_ASIC_ENABLE, 1), TAG, "Failed to disable ASIC power");
@@ -74,8 +84,13 @@ esp_err_t VCORE_init(GlobalState * GLOBAL_STATE) {
     switch (GLOBAL_STATE->device_model) {
         case DEVICE_ULTRA:
         case DEVICE_SUPRA:
-            if (GLOBAL_STATE->board_version >= 402 && GLOBAL_STATE->board_version <= 499) {
-                ESP_RETURN_ON_ERROR(TPS546_init(TPS546_CONFIG_GAMMA,GLOBAL_STATE->board_version), TAG, "TPS546 init failed!"); //yes, it's a gamma as far as the TPS546 is concerned
+            if (!legacy_rail) {
+                TPS546_CONFIG config = TPS546_CONFIG_GAMMA;
+                if (GLOBAL_STATE->device_model == DEVICE_ULTRA && GLOBAL_STATE->board_version == 207) {
+                    config.TPS546_INIT_VIN_ON = 4.8f;
+                    config.TPS546_INIT_VIN_OFF = 4.5f;
+                }
+                ESP_RETURN_ON_ERROR(TPS546_init(config, GLOBAL_STATE->board_version), TAG, "TPS546 init failed!");
             } else {
                 ESP_RETURN_ON_ERROR(DS4432U_init(), TAG, "DS4432 init failed!");
                 ESP_RETURN_ON_ERROR(INA260_init(), TAG, "INA260 init failed!");
@@ -94,35 +109,15 @@ esp_err_t VCORE_init(GlobalState * GLOBAL_STATE) {
         default:
     }
 
-    //configure plug sense, if present
-    switch (GLOBAL_STATE->device_model) {
-        case DEVICE_ULTRA:
-        case DEVICE_SUPRA:
-			if (GLOBAL_STATE->board_version < 402 || GLOBAL_STATE->board_version > 499) {
-                // Configure plug sense pin as input(barrel jack) 1 is plugged in
-                gpio_config_t barrel_jack_conf = {
-                    .pin_bit_mask = (1ULL << GPIO_PLUG_SENSE),
-                    .mode = GPIO_MODE_INPUT,
-                };
-                ESP_RETURN_ON_ERROR(gpio_config(&barrel_jack_conf), TAG, "Failed to configure plug sense");
-                int barrel_jack_plugged_in = gpio_get_level(GPIO_PLUG_SENSE);
-
-                ESP_RETURN_ON_ERROR(gpio_set_direction(GPIO_ASIC_ENABLE, GPIO_MODE_OUTPUT), TAG, "Failed to configure ASIC enable");
-                if (barrel_jack_plugged_in == 1 || GLOBAL_STATE->board_version != 204) {
-                    // turn ASIC on
-                    ESP_RETURN_ON_ERROR(gpio_set_level(GPIO_ASIC_ENABLE, 0), TAG, "Failed to enable ASIC power");
-                } else {
-                    // turn ASIC off
-                    ESP_RETURN_ON_ERROR(gpio_set_level(GPIO_ASIC_ENABLE, 1), TAG, "Failed to disable ASIC power");
-                }
-			}
-            break;
-        case DEVICE_GAMMA:
-        case DEVICE_GAMMATURBO:
-        case DEVICE_HEX:
-        case DEVICE_SUPRAHEX:
-            break;
-        default:
+    if (legacy_rail) {
+        const gpio_config_t barrel_jack_conf = {
+            .pin_bit_mask = (1ULL << GPIO_PLUG_SENSE),
+            .mode = GPIO_MODE_INPUT,
+        };
+        ESP_RETURN_ON_ERROR(gpio_config(&barrel_jack_conf), TAG, "Failed to configure plug sense");
+        const bool disable_rail = GLOBAL_STATE->board_version == 204 && gpio_get_level(GPIO_PLUG_SENSE) != 1;
+        ESP_RETURN_ON_ERROR(gpio_set_direction(GPIO_ASIC_ENABLE, GPIO_MODE_OUTPUT), TAG, "Failed to configure ASIC enable");
+        ESP_RETURN_ON_ERROR(gpio_set_level(GPIO_ASIC_ENABLE, disable_rail), TAG, "Failed to set ASIC power enable");
     }
 
     return ESP_OK;
@@ -136,7 +131,7 @@ esp_err_t VCORE_set_voltage(float core_voltage, GlobalState * global_state)
     switch (global_state->device_model) {
         case DEVICE_ULTRA:
         case DEVICE_SUPRA:
-            if (global_state->board_version >= 402 && global_state->board_version <= 499) {
+            if (Power_uses_tps546(global_state)) {
                 ESP_LOGI(TAG, "Set ASIC voltage = %.3fV", core_voltage);
                 ESP_RETURN_ON_ERROR(TPS546_set_vout(core_voltage), TAG, "TPS546 set voltage failed!");
             } else {
@@ -187,7 +182,7 @@ esp_err_t VCORE_check_fault(GlobalState * global_state) {
     switch (global_state->device_model) {
         case DEVICE_ULTRA:
         case DEVICE_SUPRA:
-            if (global_state->board_version >= 402 && global_state->board_version <= 499) {
+            if (Power_uses_tps546(global_state)) {
                 ESP_RETURN_ON_ERROR(TPS546_check_status(global_state), TAG, "TPS546 check status failed!");
             }
             break;
@@ -207,7 +202,7 @@ const char* VCORE_get_fault_string(GlobalState * global_state) {
     switch (global_state->device_model) {
         case DEVICE_ULTRA:
         case DEVICE_SUPRA:
-            if (global_state->board_version >= 402 && global_state->board_version <= 499) {
+            if (Power_uses_tps546(global_state)) {
                 return TPS546_get_error_message();
             }
             break;

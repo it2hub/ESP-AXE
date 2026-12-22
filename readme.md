@@ -84,6 +84,21 @@ In the event that the admin web front end is inaccessible, for example because o
 
 In order to unlock the Input fields for ASIC Frequency and ASIC Core Voltage you need to append `?oc` to the end of the settings tab URL in your browser. Be aware that without additional cooling overclocking can overheat and/or damage your Bitaxe.
 
+### ASIC temperature target
+
+Enable **Automatic Fan Control** in Settings and enter a target from **30–70°C**. The controller adjusts the fan within **10–100% PWM** at the configured ASIC frequency. Leaving the target empty selects the original automatic fan curve. When the fan reaches a limit and the temperature still differs from the target, the Dashboard shows the limit. The existing overheat protection can override PWM and frequency.
+
+| Board | ASICs | Temperature used for control | Fan RPM channels |
+| --- | ---: | --- | ---: |
+| Ultra, revision 207 | 1 | EMC2101 external board thermodiode near the ASIC | 1 |
+| Ultra and Supra, revisions 402–499 | 1 | EMC2101 external thermodiode | 1 |
+| Ultra and Supra, other revisions | 1 | EMC2101 controller temperature plus 5°C | 1 |
+| Gamma | 1 | EMC2101 ASIC diode | 1 |
+| Gamma Turbo | 2 | Higher of the two EMC2103 ASIC diode readings | 1 |
+| HEX and SupraHEX | 6 | Higher of the two TMP1075 board sensor readings | 2 |
+
+The achievable temperature range depends on the board, heatsink, fan, ambient temperature, and ASIC power. Check the reported RPM at low PWM on the installed fan. On supported dual-fan boards, both channels receive the same duty and the Dashboard shows each channel's RPM.
+
 ## Development
 
 ### Prerequisites
@@ -109,19 +124,14 @@ Note: if using VSCode, you may have to configure the settings.json file to match
 
 ### Regression checks
 
-With ESP-IDF activated and a host C compiler (`cc`, GCC, Clang or Zig) available, run the shared entry point from the repository root:
+Run the controller and simulated I²C hardware tests with a host C compiler available:
 
 ```sh
-python -B test/host/run_stability_tests.py
+python -B test/host/run_fan_control_tests.py
+python -B test/host/run_thermal_dispatch_tests.py
 ```
 
-This includes the power/thermal model matrix, three ASIC drivers, networking, ADC, startup failure handling and UI locking tests. GitHub runs this entry point and compiles the component test application. To execute the component tests locally, install ESP-IDF's optional `qemu-xtensa` tool and ensure `qemu-system-xtensa` is on PATH, then run:
-
-```sh
-python -B test/host/run_qemu_tests.py
-```
-
-The QEMU runner uses only the `test-ci` virtual flash. It does not upload firmware to a physical device. See [the OTA-05 audit report](doc/full_device_audit_OTA05.md) for model coverage, fixes and remaining hardware validation limits.
+The firmware workflow also runs the host networking checks and builds the web interface and firmware. [CI workflow](.github/workflows/build.yml)
 
 ### Flashing
 

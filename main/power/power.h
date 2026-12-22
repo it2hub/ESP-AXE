@@ -6,6 +6,7 @@
 
 
 esp_err_t Power_disable(GlobalState * GLOBAL_STATE);
+bool Power_uses_tps546(const GlobalState *state);
 
 float Power_get_current(GlobalState * GLOBAL_STATE);
 float Power_get_power(GlobalState * GLOBAL_STATE);

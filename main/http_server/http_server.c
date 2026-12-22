@@ -38,6 +38,7 @@
 #include "connect.h"
 #include "asic.h"
 #include "system.h"
+#include "thermal.h"
 #include "TPS546.h"
 #include "theme_api.h"  // Add theme API include
 #include "http_server.h"
@@ -536,7 +537,7 @@ static esp_err_t PATCH_update_settings(httpd_req_t * req)
         {"fanspeed", NVS_CONFIG_FAN_SPEED, NVS_CONFIG_FAN_SPEED_MIN_PERCENT, NVS_CONFIG_FAN_SPEED_MAX_PERCENT},
         {"overclockEnabled", NVS_CONFIG_OVERCLOCK_ENABLED, 0, 1},
     };
-    nvs_config_value_t values[sizeof(strings) / sizeof(strings[0]) + sizeof(numbers) / sizeof(numbers[0])];
+    nvs_config_value_t values[sizeof(strings) / sizeof(strings[0]) + sizeof(numbers) / sizeof(numbers[0]) + 1];
     size_t count = 0;
     for (size_t i = 0; i < sizeof(strings) / sizeof(strings[0]); i++) {
         cJSON *item = cJSON_GetObjectItem(root, strings[i].json);
@@ -553,9 +554,23 @@ static esp_err_t PATCH_update_settings(httpd_req_t * req)
                 !json_u16_in_range(item, numbers[i].json, numbers[i].min, numbers[i].max, &value)) goto invalid;
         values[count++] = (nvs_config_value_t){.key = numbers[i].key, .type = NVS_VALUE_U16, .value.u16 = value};
     }
+
+    cJSON *target = cJSON_GetObjectItem(root, "fanTargetTemp");
+    if (target != NULL) {
+        if (!cJSON_IsNumber(target)) goto invalid;
+        double value = target->valuedouble;
+        if (!isfinite(value) ||
+                (value != 0 && (value < NVS_CONFIG_FAN_TARGET_TEMP_MIN_C ||
+                                value > NVS_CONFIG_FAN_TARGET_TEMP_MAX_C || trunc(value) != value))) goto invalid;
+
+        values[count++] = (nvs_config_value_t){.key = NVS_CONFIG_FAN_TARGET_TEMP,
+                                             .type = NVS_VALUE_U16, .value.u16 = (uint16_t)value};
+    }
+
     esp_err_t err = nvs_config_set_values(values, count);
     cJSON_Delete(root);
     if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to save settings: %s", esp_err_to_name(err));
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to save settings");
     }
     return httpd_resp_send_chunk(req, NULL, 0);
@@ -579,6 +594,25 @@ static esp_err_t POST_restart(httpd_req_t * req)
 
     ESP_LOGI(TAG, "Restarting System because of API Request");
     return http_reboot(req);
+}
+
+static const char *fan_target_status_name(FanTargetStatus status)
+{
+    switch (status) {
+        case FAN_TARGET_REGULATING:
+            return "regulating";
+        case FAN_TARGET_COOLING_LIMITED:
+            return "cooling_limited";
+        case FAN_TARGET_MINIMUM_FAN:
+            return "minimum_fan";
+        case FAN_TARGET_PROTECTION:
+            return "protection";
+        case FAN_TARGET_WRITE_ERROR:
+            return "fan_write_error";
+        case FAN_TARGET_INACTIVE:
+        default:
+            return "inactive";
+    }
 }
 
 /* Simple handler for getting system handler */
@@ -649,11 +683,7 @@ static esp_err_t GET_system_info(httpd_req_t * req)
     cJSON_AddNumberToObject(root, "isPSRAMAvailable", GLOBAL_STATE->psram_is_available);
 
     cJSON_AddNumberToObject(root, "freeHeap", esp_get_free_heap_size());
-    cJSON_AddNumberToObject(root, "coreVoltage",
-                            nvs_config_get_u16_clamped(NVS_CONFIG_ASIC_VOLTAGE,
-                                                       CONFIG_ASIC_VOLTAGE,
-                                                       NVS_CONFIG_ASIC_VOLTAGE_MIN_MV,
-                                                       NVS_CONFIG_ASIC_VOLTAGE_MAX_MV));
+    cJSON_AddNumberToObject(root, "coreVoltage", VCORE_get_configured_voltage_mv(GLOBAL_STATE));
     cJSON_AddNumberToObject(root, "coreVoltageActual", snapshot.power.core_voltage);
     cJSON_AddNumberToObject(root, "frequency",
                             nvs_config_get_u16_clamped(NVS_CONFIG_ASIC_FREQ,
@@ -760,10 +790,25 @@ static esp_err_t GET_system_info(httpd_req_t * req)
     cJSON_AddNumberToObject(root, "invertscreen", nvs_config_get_u16(NVS_CONFIG_INVERT_SCREEN, 0));
 
     cJSON_AddNumberToObject(root, "invertfanpolarity", nvs_config_get_u16(NVS_CONFIG_INVERT_FAN_POLARITY, 1));
-    cJSON_AddNumberToObject(root, "autofanspeed", nvs_config_get_u16(NVS_CONFIG_AUTO_FAN_SPEED, 1));
+    uint16_t auto_fan = nvs_config_get_u16(NVS_CONFIG_AUTO_FAN_SPEED, 1);
+    uint16_t target_temp = nvs_config_get_fan_target_temp();
+    FanTargetStatus target_status = snapshot.power.fan_target_status;
+    if (target_status != FAN_TARGET_PROTECTION &&
+            (auto_fan != 1 || target_temp == 0 || target_temp != snapshot.power.active_fan_target_temp)) {
+        target_status = FAN_TARGET_INACTIVE;
+    }
 
+    cJSON_AddNumberToObject(root, "autofanspeed", auto_fan);
+    cJSON_AddNumberToObject(root, "fanTargetTemp", target_temp);
+    cJSON_AddStringToObject(root, "fanTargetStatus", fan_target_status_name(target_status));
+    cJSON_AddNumberToObject(root, "manualFanSpeed",
+                           nvs_config_get_u16_clamped(NVS_CONFIG_FAN_SPEED, NVS_CONFIG_FAN_SPEED_MAX_PERCENT,
+                                                      NVS_CONFIG_FAN_SPEED_MIN_PERCENT, NVS_CONFIG_FAN_SPEED_MAX_PERCENT));
     cJSON_AddNumberToObject(root, "fanspeed", snapshot.power.fan_perc);
     cJSON_AddNumberToObject(root, "fanrpm", snapshot.power.fan_rpm);
+    if (Thermal_has_secondary_fan(GLOBAL_STATE->device_model)) {
+        cJSON_AddNumberToObject(root, "fanrpm2", snapshot.power.fan_rpm_secondary);
+    }
     
     if (snapshot.power_fault > 0 && snapshot.power_fault_message[0] != '\0') {
         cJSON_AddStringToObject(root, "power_fault", snapshot.power_fault_message);

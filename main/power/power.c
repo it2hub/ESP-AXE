@@ -23,6 +23,25 @@
 #define NOMINAL_VOLTAGE_5 5 //volts
 #define NOMINAL_VOLTAGE_12 12//volts
 
+bool Power_uses_tps546(const GlobalState *state) {
+    switch (state->device_model) {
+        case DEVICE_ULTRA:
+            if (state->board_version == 207) {
+                return true;
+            }
+            /* fall through */
+        case DEVICE_SUPRA:
+            return state->board_version >= 402 && state->board_version <= 499;
+        case DEVICE_GAMMA:
+        case DEVICE_GAMMATURBO:
+        case DEVICE_HEX:
+        case DEVICE_SUPRAHEX:
+            return true;
+        default:
+            return false;
+    }
+}
+
 esp_err_t Power_disable(GlobalState * GLOBAL_STATE) {
 
     switch (GLOBAL_STATE->device_model) {
@@ -66,7 +85,7 @@ float Power_get_current(GlobalState * GLOBAL_STATE) {
     switch (GLOBAL_STATE->device_model) {
         case DEVICE_ULTRA:
         case DEVICE_SUPRA:
-            if (GLOBAL_STATE->board_version >= 402 && GLOBAL_STATE->board_version <= 499) {
+            if (Power_uses_tps546(GLOBAL_STATE)) {
                 current = TPS546_get_iout() * 1000.0;
             } else {
                 if (INA260_installed() == true) {
@@ -93,7 +112,7 @@ float Power_get_power(GlobalState * GLOBAL_STATE) {
     switch (GLOBAL_STATE->device_model) {
         case DEVICE_ULTRA:
         case DEVICE_SUPRA:
-            if (GLOBAL_STATE->board_version >= 402 && GLOBAL_STATE->board_version <= 499) {
+            if (Power_uses_tps546(GLOBAL_STATE)) {
                 current = TPS546_get_iout() * 1000.0;
                 // calculate regulator power (in milliwatts)
                 power = (TPS546_get_vout() * current) / 1000.0;
@@ -128,7 +147,7 @@ float Power_get_input_voltage(GlobalState * GLOBAL_STATE) {
     switch (GLOBAL_STATE->device_model) {
         case DEVICE_ULTRA:
         case DEVICE_SUPRA:
-            if (GLOBAL_STATE->board_version >= 402 && GLOBAL_STATE->board_version <= 499) {
+            if (Power_uses_tps546(GLOBAL_STATE)) {
                 return TPS546_get_vin() * 1000.0;
             } else {
                 if (INA260_installed() == true) {
@@ -170,7 +189,7 @@ float Power_get_vreg_temp(GlobalState * GLOBAL_STATE) {
     switch (GLOBAL_STATE->device_model) {
         case DEVICE_ULTRA:
         case DEVICE_SUPRA:
-            if (GLOBAL_STATE->board_version >= 402 && GLOBAL_STATE->board_version <= 499) {
+            if (Power_uses_tps546(GLOBAL_STATE)) {
                 return TPS546_get_temperature();
             } else {
                 if (INA260_installed() == true) {

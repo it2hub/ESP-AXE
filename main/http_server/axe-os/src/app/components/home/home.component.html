@@ -196,6 +196,20 @@
                         <span class="danger" *ngIf="info.temp >= 70">&nbsp;
                             Danger:
                             High Temperature</span>
+                        <small class="block mt-1" *ngIf="info.autofanspeed === 1 && info.fanTargetTemp">
+                            Target {{info.fanTargetTemp}}&deg;C
+                        </small>
+                        <ng-container [ngSwitch]="info.fanTargetStatus">
+                            <small *ngSwitchCase="'cooling_limited'" class="block danger mt-1">
+                                Fan at full PWM. The ASIC is still above its target temperature.
+                            </small>
+                            <small *ngSwitchCase="'minimum_fan'" class="block mt-1">
+                                Fan at minimum PWM. The ASIC is still below its target temperature.
+                            </small>
+                            <small *ngSwitchCase="'fan_write_error'" class="block danger mt-1">
+                                Fan PWM update failed. Retrying.
+                            </small>
+                        </ng-container>
                     </div>
                     <div class="col-12" *ngIf="info.vrTemp > 0">
 
@@ -209,7 +223,15 @@
                             High Temperature</span>
                     </div>
                     <div class="col-12">
-                        <h6>Fan Speed<span style="float: right;">{{info.fanspeed}}%  ({{info.fanrpm}} RPM)</span></h6>
+                        <h6>Fan PWM
+                            <span style="float: right;">
+                                {{info.fanspeed}}%
+                                <ng-container *ngIf="info.fanrpm2 != null; else singleFanRpm">
+                                    ({{info.fanrpm}} / {{info.fanrpm2}} RPM)
+                                </ng-container>
+                                <ng-template #singleFanRpm>({{info.fanrpm}} RPM)</ng-template>
+                            </span>
+                        </h6>
                         <p-progressBar [value]="info.fanspeed" [style]="{ height: '6px' }" >
                             <ng-template pTemplate="content" let-value></ng-template>
                         </p-progressBar>

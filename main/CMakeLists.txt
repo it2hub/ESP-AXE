@@ -27,6 +27,7 @@ SRCS
     "./thermal/EMC2103.c"
     "./thermal/EMC2302.c"
     "./thermal/TMP1075.c"
+    "./thermal/fan_control.c"
     "./thermal/thermal.c"
     "./power/TPS546.c"
     "./power/DS4432U.c"

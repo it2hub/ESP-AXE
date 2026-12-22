@@ -87,78 +87,40 @@ uint16_t EMC2103_get_fan_speed(void)
     return (uint16_t)(RPM > UINT16_MAX ? UINT16_MAX : RPM);
 }
 
-/**
- * @brief Get the external temperature in Celsius.
- *
- * @return float The external temperature in Celsius.
- */
-float EMC2103_get_external_temp(void)
+static float read_external_temp(uint8_t msb_reg, uint8_t lsb_reg, unsigned int channel)
 {
     uint8_t temp_msb, temp_lsb;
-    uint16_t reading;
-
-    float temp1, temp2;
-
-    if (i2c_bitaxe_register_read(EMC2103_dev_handle, EMC2103_EXTERNAL_TEMP1_MSB, &temp_msb, 1) != ESP_OK ||
-            i2c_bitaxe_register_read(EMC2103_dev_handle, EMC2103_EXTERNAL_TEMP1_LSB, &temp_lsb, 1) != ESP_OK) {
-        ESP_LOGW(TAG, "Failed to read external temperature 1");
+    if (i2c_bitaxe_register_read(EMC2103_dev_handle, msb_reg, &temp_msb, 1) != ESP_OK ||
+            i2c_bitaxe_register_read(EMC2103_dev_handle, lsb_reg, &temp_lsb, 1) != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to read external temperature %u", channel);
         return NAN;
     }
 
-    //print the temps
-    //ESP_LOGI(TAG, "Temp1 MSB: %02X Temp1 LSB: %02X", temp_msb, temp_lsb);
-    
-    // Combine MSB and LSB, and then right shift to get 11 bits
-    reading = (temp_msb << 8) | temp_lsb;
-
-    if (reading == EMC2103_TEMP_DIODE_FAULT) {
-        ESP_LOGE(TAG, "EMC2103 TEMP_DIODE1_FAULT: %04X", reading);
+    const uint16_t reading = ((uint16_t)temp_msb << 8) | temp_lsb;
+    if ((reading & 0xff00U) == EMC2103_TEMP_DIODE_FAULT) {
+        ESP_LOGE(TAG, "EMC2103 external temperature diode %u fault", channel);
         return NAN;
     }
 
-    reading >>= 5;  // Now, `reading` contains an 11-bit signed value
-
-    // Cast `reading` to a signed 16-bit integer
-    int16_t signed_reading = (int16_t)reading;
-
-    // If the 11th bit (sign bit in 11-bit data) is set, extend the sign
+    int16_t signed_reading = (int16_t)(reading >> 5);
     if (signed_reading & 0x0400) {
-        signed_reading |= 0xF800;  // Set upper bits to extend the sign
+        signed_reading -= 0x0800;
     }
+    return (float)signed_reading / 8.0f;
+}
 
-    // Convert the signed reading to temperature in Celsius
-    temp1 = (float)signed_reading / 8.0;
-
-    if (i2c_bitaxe_register_read(EMC2103_dev_handle, EMC2103_EXTERNAL_TEMP2_MSB, &temp_msb, 1) != ESP_OK ||
-            i2c_bitaxe_register_read(EMC2103_dev_handle, EMC2103_EXTERNAL_TEMP2_LSB, &temp_lsb, 1) != ESP_OK) {
-        ESP_LOGW(TAG, "Failed to read external temperature 2");
+float EMC2103_get_external_temp(void)
+{
+    const float temp1 = read_external_temp(EMC2103_EXTERNAL_TEMP1_MSB, EMC2103_EXTERNAL_TEMP1_LSB, 1);
+    if (!isfinite(temp1)) {
         return NAN;
     }
 
-    //print the temps
-    //ESP_LOGI(TAG, "Temp2 MSB: %02X Temp2 LSB: %02X", temp_msb, temp_lsb);
-    
-    // Combine MSB and LSB, and then right shift to get 11 bits
-    reading = (temp_msb << 8) | temp_lsb;
-    if (reading == EMC2103_TEMP_DIODE_FAULT) {
-        ESP_LOGE(TAG, "EMC2103 TEMP_DIODE2_FAULT: %04X", reading);
-    }
-    reading >>= 5;  // Now, `reading` contains an 11-bit signed value
-
-    // Cast `reading` to a signed 16-bit integer
-    signed_reading = (int16_t)reading;
-
-    // If the 11th bit (sign bit in 11-bit data) is set, extend the sign
-    if (signed_reading & 0x0400) {
-        signed_reading |= 0xF800;  // Set upper bits to extend the sign
+    const float temp2 = read_external_temp(EMC2103_EXTERNAL_TEMP2_MSB, EMC2103_EXTERNAL_TEMP2_LSB, 2);
+    if (!isfinite(temp2)) {
+        return NAN;
     }
 
-    // Convert the signed reading to temperature in Celsius
-    temp2 = (float)signed_reading / 8.0;
-
-
-    //debug the temps
-    //ESP_LOGI(TAG, "Temp1: %.2f Temp2: %.2f", temp1, temp2);
-
-    return temp1;
+    // Gamma Turbo connects a thermodiode from each ASIC.
+    return fmaxf(temp1, temp2);
 }

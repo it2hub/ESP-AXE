@@ -85,6 +85,9 @@ export class SystemService {
           autofanspeed: 1,
           fanspeed: 100,
           fanrpm: 0,
+          manualFanSpeed: 100,
+          fanTargetTemp: 60,
+          fanTargetStatus: 'regulating' as const,
 
           boardtemp1: 30,
           boardtemp2: 40,

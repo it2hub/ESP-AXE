@@ -63,7 +63,14 @@ esp_err_t Thermal_set_fan_percent(DeviceModel device_model, float percent) {
     }
 }
 
-uint16_t Thermal_get_fan_speed(DeviceModel device_model) {
+bool Thermal_has_secondary_fan(DeviceModel device_model) {
+    return device_model == DEVICE_HEX || device_model == DEVICE_SUPRAHEX;
+}
+
+uint16_t Thermal_get_fan_speed(DeviceModel device_model, uint8_t fan_index) {
+    if (fan_index > 1 || (fan_index == 1 && !Thermal_has_secondary_fan(device_model))) {
+        return 0;
+    }
     switch (device_model) {
         case DEVICE_ULTRA:
         case DEVICE_SUPRA:
@@ -73,7 +80,7 @@ uint16_t Thermal_get_fan_speed(DeviceModel device_model) {
             return EMC2103_get_fan_speed();
         case DEVICE_HEX:
         case DEVICE_SUPRAHEX:
-            return EMC2302_get_fan_speed(0);    // May not be the best way to only get the first fan speed;
+            return EMC2302_get_fan_speed(fan_index);
         default:
     }
     return 0;
@@ -81,13 +88,15 @@ uint16_t Thermal_get_fan_speed(DeviceModel device_model) {
 
 float Thermal_get_chip_temp(GlobalState * GLOBAL_STATE) {
     if (!GLOBAL_STATE->ASIC_initalized) {
-        return -1;
+        return NAN;
     }
 
     switch (GLOBAL_STATE->device_model) {
         case DEVICE_ULTRA:
         case DEVICE_SUPRA:
-            if (GLOBAL_STATE->board_version >= 402 && GLOBAL_STATE->board_version <= 499) {
+            // Ultra 207 adds a separate thermodiode near the ASIC.
+            if ((GLOBAL_STATE->device_model == DEVICE_ULTRA && GLOBAL_STATE->board_version == 207) ||
+                    (GLOBAL_STATE->board_version >= 402 && GLOBAL_STATE->board_version <= 499)) {
                 return EMC2101_get_external_temp();
             } else {
                 return EMC2101_get_internal_temp() + INTERNAL_OFFSET;
@@ -102,5 +111,5 @@ float Thermal_get_chip_temp(GlobalState * GLOBAL_STATE) {
         default:
     }
 
-    return -1;
+    return NAN;
 }
