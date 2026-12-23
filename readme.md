@@ -103,7 +103,7 @@ The achievable temperature range depends on the board, heatsink, fan, ambient te
 
 ### Prerequisites
 
-- Install and activate ESP-IDF v5.4.4 for `esp32s3`, matching the GitHub build: https://docs.espressif.com/projects/esp-idf/en/v5.4.4/esp32s3/get-started/
+- Install and activate ESP-IDF v5.4.5 for `esp32s3`, matching the GitHub build: https://docs.espressif.com/projects/esp-idf/en/v5.4.5/esp32s3/get-started/
 - Install Node.js 22 and npm from https://nodejs.org/en/download
 - (Optional) Install the ESP-IDF extension for VSCode from https://marketplace.visualstudio.com/items?itemName=espressif.esp-idf-extension
 

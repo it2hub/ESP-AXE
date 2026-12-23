@@ -53,7 +53,7 @@ jobs:
       - name: Build ESP32-S3 firmware
         uses: espressif/esp-idf-ci-action@v1
         with:
-          esp_idf_version: v5.4.4
+          esp_idf_version: v5.4.5
           target: esp32s3
           command: GITHUB_ACTIONS="true" idf.py build
           path: '.'
